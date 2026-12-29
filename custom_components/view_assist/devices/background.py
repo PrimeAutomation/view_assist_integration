@@ -199,11 +199,15 @@ class BackgroundImageManager(DeviceModule):
 
     async def _get_immich_image_path(self) -> Path | None:
         """Get a random photo from the Immich server and return the file path."""
+        from functools import partial
+
         return await self._hass.async_add_executor_job(
-            ImageProvider.get_immich_random_image,
-            self._hass,
-            self._config,
-            recent_asset_ids=self._recent_immich_asset_ids,
+            partial(
+                ImageProvider.get_immich_random_image,
+                self._hass,
+                self._config,
+                recent_asset_ids=self._recent_immich_asset_ids,
+            )
         )
 
     async def _handle_linked_image_change_event(self, event: VAEvent | None = None):
