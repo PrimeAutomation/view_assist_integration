@@ -57,6 +57,9 @@ class BackgroundImageManager(DeviceModule):
         self.mode = VABackgroundMode.DEFAULT_BACKGROUND
         self.rotation_interval = 10  # Default to 10 minutes
         self.current_image_path: Path | None = None
+        # Keep a short per-device history to avoid immediately repeating
+        # Immich assets when the selected album contains enough images.
+        self._recent_immich_asset_ids: list[str] = []
         self._task = None
 
     async def async_setup(self) -> bool:
@@ -200,6 +203,7 @@ class BackgroundImageManager(DeviceModule):
             ImageProvider.get_immich_random_image,
             self._hass,
             self._config,
+            recent_asset_ids=self._recent_immich_asset_ids,
         )
 
     async def _handle_linked_image_change_event(self, event: VAEvent | None = None):
@@ -357,6 +361,7 @@ class ImageProvider:
         hass: HomeAssistant,
         config: VAConfigEntry,
         save_path: str = IMAGE_PATH,
+        recent_asset_ids: list[str] | None = None,
     ) -> Path | None:
         """Download a random photo from Immich, optionally limited to one album."""
         bg = config.runtime_data.dashboard.background_settings
@@ -388,7 +393,9 @@ class ImageProvider:
 
         _LOGGER.debug("Fetching new random background from Immich")
 
-        search: dict = {"size": 1, "type": "IMAGE"}
+        # Fetch a batch so a recent asset can be skipped without downloading
+        # multiple thumbnails. Album filtering remains applied to the search.
+        search: dict = {"size": 20, "type": "IMAGE"}
         if album_name:
             album_id = ImageProvider._immich_album_id(server, api_key, album_name)
             if album_id is None:
@@ -410,10 +417,29 @@ class ImageProvider:
         if not assets:
             _LOGGER.warning("Immich returned no images for the background")
             return image if image.exists() else None
-        asset_id = assets[0].get("id")
+        # Immich's random endpoint may return the same asset on consecutive
+        # calls. Prefer an asset outside the recent per-device history.
+        recent_ids = recent_asset_ids if recent_asset_ids is not None else []
+        asset_ids = [asset.get("id") for asset in assets if asset.get("id")]
+        candidates = [asset_id for asset_id in asset_ids if asset_id not in recent_ids]
+        if not candidates:
+            # If all returned assets are recent, at least avoid the last one
+            # when another result is available.
+            candidates = [
+                asset_id for asset_id in asset_ids
+                if not recent_ids or asset_id != recent_ids[-1]
+            ]
+        if not candidates:
+            candidates = asset_ids
+        if not candidates:
+            _LOGGER.warning("Immich random search returned assets without IDs")
+            return image if image.exists() else None
+
+        asset_id = random.choice(candidates)
         _LOGGER.info(
-            "Immich background asset %s selected (album: %s)",
+            "Immich background asset %s selected from %s candidates (album: %s)",
             asset_id,
+            len(candidates),
             album_name or "whole library",
         )
 
@@ -434,6 +460,11 @@ class ImageProvider:
         except OSError as ex:
             _LOGGER.warning("Unable to save Immich background image: %s", ex)
             return image if image.exists() else None
+
+        if recent_asset_ids is not None:
+            recent_asset_ids.append(asset_id)
+            # Keep history bounded while avoiding short repeat cycles.
+            del recent_asset_ids[:-15]
 
         return image
 
