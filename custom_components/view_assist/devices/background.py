@@ -439,9 +439,17 @@ class ImageProvider:
             return image if image.exists() else None
 
         asset_id = random.choice(candidates)
+        selected_asset = next(
+            asset for asset in assets if asset.get("id") == asset_id
+        )
+        original_mime_type = selected_asset.get("originalMimeType", "unknown")
+        original_file_name = selected_asset.get("originalFileName", "unknown")
         _LOGGER.info(
-            "Immich background asset %s selected from %s candidates (album: %s)",
+            "Immich background asset selected: id=%s, original_mime_type=%s, "
+            "original_file_name=%s, candidates=%s, album=%s",
             asset_id,
+            original_mime_type,
+            original_file_name,
             len(candidates),
             album_name or "whole library",
         )
@@ -454,6 +462,31 @@ class ImageProvider:
             params={"size": "preview"},
         )
         if response is None:
+            return image if image.exists() else None
+
+        content_type = response.headers.get("Content-Type", "unknown")
+        content_length = len(response.content)
+        signature = response.content[:16].hex(" ")
+        _LOGGER.info(
+            "Immich thumbnail response: asset_id=%s, status=%s, "
+            "content_type=%s, bytes=%s, signature=%s",
+            asset_id,
+            response.status_code,
+            content_type,
+            content_length,
+            signature or "empty",
+        )
+
+        # A successful HTTP response can still contain an error document or
+        # an empty body. Do not overwrite a working cached image with it.
+        if not content_length or not content_type.lower().startswith("image/"):
+            _LOGGER.warning(
+                "Immich returned a non-image thumbnail for asset %s "
+                "(Content-Type: %s, bytes: %s)",
+                asset_id,
+                content_type,
+                content_length,
+            )
             return image if image.exists() else None
 
         try:
