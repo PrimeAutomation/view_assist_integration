@@ -3,6 +3,7 @@
 import asyncio
 from datetime import datetime as dt
 import hashlib
+from functools import partial
 import logging
 from pathlib import Path
 import random
@@ -199,8 +200,6 @@ class BackgroundImageManager(DeviceModule):
 
     async def _get_immich_image_path(self) -> Path | None:
         """Get a random photo from the Immich server and return the file path."""
-        from functools import partial
-
         return await self._hass.async_add_executor_job(
             partial(
                 ImageProvider.get_immich_random_image,
